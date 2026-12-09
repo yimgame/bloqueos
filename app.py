@@ -531,7 +531,10 @@ def _bucle_mapeo_transportes():
 # abajo se evalúa "app.debug" antes de que app.run(debug=True) lo haya seteado, por
 # lo que hay que fijarlo explícitamente primero (si no, el proceso "vigía" también
 # arranca el hilo y quedan dos chequeos automáticos corriendo en paralelo).
-app.debug = True
+# Modo debug SOLO si se pide (BLOQUEOS_DEBUG=1): con debug, ante un error Flask muestra el debugger con las variables
+# (URL de GCG con la API key incluida) y una consola que ejecuta código, a cualquiera de la red (corre en 0.0.0.0).
+DEBUG = os.environ.get("BLOQUEOS_DEBUG") == "1"
+app.debug = DEBUG
 if not app.debug or os.environ.get("WERKZEUG_RUN_MAIN") == "true":
     threading.Thread(target=_bucle_chequeo_gcg, daemon=True).start()
     threading.Thread(target=_bucle_mapeo_transportes, daemon=True).start()
@@ -1499,4 +1502,4 @@ def admin_usuarios_resetear(user_id):
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=PUERTO, debug=True)
+    app.run(host="0.0.0.0", port=PUERTO, debug=DEBUG)

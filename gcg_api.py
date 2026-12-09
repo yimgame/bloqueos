@@ -9,6 +9,7 @@ texto — por eso el mapeo se hace por número (ver gcg/criticos.xlsx y la colum
 "Nº GCG" en Configuración → Documentos), no por nombre.
 """
 import os
+import re
 
 import requests
 
@@ -52,15 +53,48 @@ def api_key_configurada():
     return bool(_api_key())
 
 
+class GCGError(RuntimeError):
+    """Error al consultar GCG con un mensaje para mostrar: NUNCA lleva la URL (la URL tiene la API key)."""
+
+
 def consultar_trabajador(dni, timeout=15):
-    """Devuelve el JSON de GCG para ese DNI. Lanza excepción si no se puede consultar."""
+    """Devuelve el JSON de GCG para ese DNI. Lanza GCGError (mensaje sin la API key) si no se puede consultar.
+    Los errores de requests traen la URL completa, con la key adentro: no se muestran ni se encadenan (from None)."""
     api_key = _api_key()
     if not api_key:
-        raise RuntimeError("No hay API key de GCG cargada (Configuración → GCG).")
+        raise GCGError("No hay API key de GCG cargada (Configuración → GCG).")
     url = BASE_URL.format(api_key=api_key, dni=dni)
-    resp = requests.get(url, headers={"Accept": "application/json"}, timeout=timeout)
-    resp.raise_for_status()
-    return resp.json()
+    try:
+        resp = requests.get(url, headers={"Accept": "application/json"}, timeout=timeout)
+    except requests.Timeout:
+        raise GCGError("GCG no respondió a tiempo. Probá de nuevo en un rato.") from None
+    except requests.RequestException:
+        raise GCGError("No se pudo conectar con GCG (sin red o GCG caído).") from None
+    if resp.status_code == 404:
+        raise GCGError(f"GCG respondió 404: el DNI {dni} no figura en GCG (o la API key no es válida).")
+    if resp.status_code in (401, 403):
+        raise GCGError(f"GCG rechazó la consulta ({resp.status_code}): revisá la API key en Configuración → GCG.")
+    if resp.status_code >= 400:
+        raise GCGError(f"GCG respondió {resp.status_code} al consultar el DNI {dni}.")
+    try:
+        return resp.json()
+    except ValueError:
+        raise GCGError("GCG devolvió una respuesta que no se puede leer.") from None
+
+
+_URL_CON_KEY = re.compile(r"(interfaces/api/)[^/\s'\"]+", re.I)
+
+
+def ocultar_key(texto):
+    """Tapa la API key si aparece en un texto (por las dudas: logs viejos, errores de otras librerías)."""
+    if not texto:
+        return texto
+    s = _URL_CON_KEY.sub(r"\1***", str(texto))
+    try:
+        k = _api_key()
+    except Exception:                       # noqa: BLE001
+        k = None
+    return s.replace(k, "***") if k and len(k) >= 8 else s
 
 
 def _fecha(valor):

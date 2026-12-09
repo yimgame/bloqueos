@@ -291,10 +291,24 @@ def get_conn():
         conn.close()
 
 
+def _limpiar_keys_guardadas(conn):
+    """Errores viejos de GCG guardaron la URL con la API key (log de eventos y solicitudes): se tapan al arrancar."""
+    for tabla, col in (("eventos_log", "mensaje"), ("solicitudes_desbloqueo", "gcg_error")):
+        try:
+            filas = conn.execute(f"SELECT id, {col} FROM {tabla} WHERE {col} LIKE '%interfaces/api/%'").fetchall()
+        except Exception:                   # noqa: BLE001 — tabla o columna que todavía no existe
+            continue
+        for fila in filas:
+            limpio = ocultar_urls_gcg(fila[1])
+            if limpio != fila[1]:
+                conn.execute(f"UPDATE {tabla} SET {col}=? WHERE id=?", (limpio, fila[0]))
+
+
 def init_db():
     with get_conn() as conn:
         conn.executescript(SCHEMA)
         _migrar_columnas(conn)
+        _limpiar_keys_guardadas(conn)
         existing = conn.execute("SELECT COUNT(*) c FROM documentos_control").fetchone()["c"]
         if existing == 0:
             for i, nombre in enumerate(DOCUMENTOS_DEFAULT):
@@ -541,7 +555,16 @@ def set_config(values):
 # Log de actividad
 # ---------------------------------------------------------------------------
 
+_URL_CON_KEY = re.compile(r"(interfaces/api/)[^/\s'\"]+", re.I)
+
+
+def ocultar_urls_gcg(texto):
+    """La URL de GCG lleva la API key: nunca se guarda en el log ni en las solicitudes."""
+    return _URL_CON_KEY.sub(r"\1***", texto) if isinstance(texto, str) else texto
+
+
 def log_evento(tipo, mensaje, usuario=None):
+    mensaje = ocultar_urls_gcg(mensaje)
     with get_conn() as conn:
         conn.execute(
             """INSERT INTO eventos_log (fecha, usuario_id, usuario_nombre, tipo, mensaje)
@@ -921,6 +944,7 @@ def set_usuario_password(user_id, password):
 
 def crear_solicitud(row):
     row = {"origen": "manual", "gcg_json": None, "gcg_consultado_en": None, "gcg_error": None, **row}
+    row["gcg_error"] = ocultar_urls_gcg(row["gcg_error"])
     obs = None
     if row["gcg_json"]:
         try:
